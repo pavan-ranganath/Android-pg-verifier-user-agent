@@ -45,7 +45,7 @@ object OpenID4VPRequestBuilder {
                       "claims": [
                         {"path": ["org.iso.18013.5.1", "given_name"]},
                         {"path": ["org.iso.18013.5.1", "family_name"]},
-                        {"path": ["org.iso.18013.5.1", "age_over_21"]}
+                        {"path": ["org.iso.18013.5.1", "document_number"]}
                       ]
                     }
                   ]
