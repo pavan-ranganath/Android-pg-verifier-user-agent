@@ -1,6 +1,10 @@
 package com.entradags.entradaverifieruseragent
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.util.Log
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -239,11 +243,27 @@ fun IsoMdlScreen(onBackClick: () -> Unit = {}) {
                                 )
                             }
                             Spacer(modifier = Modifier.height(8.dp))
-                            Button(
-                                onClick = { credentialResult = null },
-                                modifier = Modifier.fillMaxWidth()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("Request Again")
+                                Button(
+                                    onClick = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        val clip = ClipData.newPlainText("Credential Data", result)
+                                        clipboard.setPrimaryClip(clip)
+                                        Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Copy")
+                                }
+                                Button(
+                                    onClick = { credentialResult = null },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Request Again")
+                                }
                             }
                         }
                     }
