@@ -1,67 +1,135 @@
 package com.entradags.entradaverifieruseragent
 
-import java.util.UUID
+import android.content.Context
+import android.util.Base64
+import android.util.Log
+import co.nstant.`in`.cbor.model.*
+import org.json.JSONObject
+import java.security.SecureRandom
 
 /**
- * Simple helper to build ISO mDL credential request JSON
+ * Builder for ISO 18013-7 ANNEX C (org-iso-mdoc) credential requests
  *
- * This creates a JSON request using the ISO 18013-5 protocol for mobile Driver's License.
- * This is the direct mDL protocol (different from OpenID4VP).
+ * This creates a properly formatted request for the Android Credential Manager API
+ * using the org-iso-mdoc protocol with CBOR encoding, encryption keys, and session transcripts.
  *
- * The request asks for a mobile Driver's License (mDL) with:
- * - Given name (first name)
- * - Family name (last name)
- * - Age verification (over 21)
+ * Based on multipaz's VerificationUtil.kt (lines 159-239):
+ * multipaz/src/commonMain/kotlin/org/multipaz/verification/VerificationUtil.kt
  */
+
+data class MdlRequestResult(
+    val requestJson: String,
+    val ephemeralPrivateKey: java.security.PrivateKey,
+    val nonce: ByteArray
+)
+
 object IsoMdlRequestBuilder {
 
     /**
-     * Builds the complete JSON request string
+     * Builds a complete ISO 18013-7 ANNEX C request for requesting mDL credentials
+     *
+     * @param context Android context for getting app origin from signing certificate
      * @return JSON string ready to send to Credential Manager
      */
-    fun buildRequest(): String {
-        // Generate a unique nonce (random number used once) for security
-        val nonce = generateNonce()
+    fun buildRequest(context: Context): MdlRequestResult {
+        // 1. Generate encryption key pair (ephemeral - fresh for each request)
+        val keyPair = CryptoUtils.generateEcP256KeyPair()
+        val publicKey = keyPair.public
+        val privateKey = keyPair.private
 
-        // Build the JSON request using multi-line string
-        // This uses the ISO 18013-5 mDL protocol
-        return """
-        {
-          "requests": [
-            {
-              "protocol": "org.iso.18013.5.1.mDL",
-              "data": {
-                "response_type": "vp_token",
-                "response_mode": "dc_api",
-                "nonce": "$nonce",
-                "dcql_query": {
-                  "credentials": [
-                    {
-                      "id": "cred1",
-                      "format": "mso_mdoc",
-                      "meta": {
-                        "doctype_value": "org.iso.18013.5.1.mDL"
-                      },
-                      "claims": [
-                        {"path": ["org.iso.18013.5.1", "given_name"]},
-                        {"path": ["org.iso.18013.5.1", "family_name"]},
-                        {"path": ["org.iso.18013.5.1", "age_over_21"]}
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          ]
+        // 2. Generate random nonce (16 bytes for security)
+        val nonce = ByteArray(16)
+        SecureRandom().nextBytes(nonce)
+
+        // 3. Build encryption info CBOR array
+        // Format: ["dcapi", {nonce: <bytes>, recipientPublicKey: <COSE_Key>}]
+        val encryptionInfo = CborUtils.buildArray {
+            add(UnicodeString("dcapi"))
+            add(CborUtils.buildMap {
+                put(UnicodeString("nonce"), ByteString(nonce))
+                put(UnicodeString("recipientPublicKey"), CryptoUtils.publicKeyToCoseKey(publicKey))
+            })
         }
-        """.trimIndent()
-    }
+        val encryptionInfoEncoded = CborUtils.encode(encryptionInfo)
+        val encryptionInfoBase64 = Base64.encodeToString(
+            encryptionInfoEncoded,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
 
-    /**
-     * Generates a random nonce (number used once) for security
-     * @return 32-character random string
-     */
-    private fun generateNonce(): String {
-        return UUID.randomUUID().toString().replace("-", "").take(32)
+        // 4. Get app origin from signing certificate
+        // Format: "android:apk-key-hash:<base64-sha256-of-signing-certificate>"
+        val origin = CryptoUtils.getAppOrigin(context)
+
+        // 5. Build dcapi info and compute SHA-256 digest for session transcript
+        // dcapiInfo = [<base64-encryptionInfo>, <origin>]
+        val dcapiInfo = CborUtils.buildArray {
+            add(UnicodeString(encryptionInfoBase64))
+            add(UnicodeString(origin))
+        }
+        val dcapiInfoEncoded = CborUtils.encode(dcapiInfo)
+        val dcapiInfoDigest = CryptoUtils.sha256(dcapiInfoEncoded)
+
+        // 6. Build session transcript for ISO 18013-5 with dcapi handover
+        // Format: [null, null, ["dcapi", <digest>]]
+        val sessionTranscript = CborUtils.buildArray {
+            add(SimpleValue.NULL) // DeviceEngagementBytes (null for dcapi)
+            add(SimpleValue.NULL) // EReaderKeyBytes (null for dcapi)
+            add(CborUtils.buildArray {
+                add(UnicodeString("dcapi"))
+                add(ByteString(dcapiInfoDigest))
+            })
+        }
+
+        // 7. Build DeviceRequest with requested claims
+        // Requesting basic mDL fields: given_name, family_name, age_over_21
+        val deviceRequest = DeviceRequestBuilder.buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            docType = "org.iso.18013.5.1.mDL",
+            nameSpaces = mapOf(
+                "org.iso.18013.5.1" to mapOf(
+                    "given_name" to false,      // intentToRetain = false
+                    "family_name" to false,
+                    "document_number" to false
+                )
+            )
+        )
+
+        // DEBUG: Log DeviceRequest structure
+        Log.d("IsoMdl", "=== DeviceRequest CBOR Structure ===")
+        Log.d("IsoMdl", CborUtils.toDebugString(deviceRequest))
+        Log.d("IsoMdl", "====================================")
+
+        // 8. Encode DeviceRequest to CBOR and then base64url
+        val deviceRequestEncoded = CborUtils.encode(deviceRequest)
+        val deviceRequestBase64 = Base64.encodeToString(
+            deviceRequestEncoded,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+
+        Log.d("IsoMdl", "DeviceRequest base64: $deviceRequestBase64")
+        Log.d("IsoMdl", "DeviceRequest hex: ${deviceRequestEncoded.joinToString("") { "%02x".format(it) }}")
+
+        // 9. Build final JSON request for Android Credential Manager
+        // W3C Digital Credentials API format requires "requests" array wrapper
+        // See VerificationUtil.kt lines 118-120
+        val request = JSONObject().apply {
+            put("requests", org.json.JSONArray().apply {
+                put(JSONObject().apply {
+                    put("protocol", "org-iso-mdoc")
+                    put("data", JSONObject().apply {
+                        put("deviceRequest", deviceRequestBase64)
+                        put("encryptionInfo", encryptionInfoBase64)
+                    })
+                })
+            })
+        }.toString()
+
+        Log.d("IsoMdl", "=== FINAL REQUEST JSON ===")
+        Log.d("IsoMdl", JSONObject(request).toString(2))  // Pretty-print
+        Log.d("IsoMdl", "==========================")
+        Log.d("IsoMdl", "Origin: $origin")
+
+//        return request
+        return MdlRequestResult(request, privateKey, nonce)
     }
 }

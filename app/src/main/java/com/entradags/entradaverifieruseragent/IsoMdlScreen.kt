@@ -101,14 +101,15 @@ fun IsoMdlScreen(onBackClick: () -> Unit = {}) {
 
                                 try {
                                     // STEP 1: Build the JSON request using our helper
-                                    val requestJson = IsoMdlRequestBuilder.buildRequest()
-                                    Log.d("IsoMdl", "Request JSON: $requestJson")
+                                    val requestData = IsoMdlRequestBuilder.buildRequest(context)
+                                    val myPrivateKey = requestData.ephemeralPrivateKey // SAVE THIS!
+                                    Log.d("IsoMdl", "Request JSON: ${requestData.requestJson}")
 
                                     // STEP 2: Create Credential Manager
                                     val credentialManager = CredentialManager.create(context)
 
                                     // STEP 3: Create digital credential option with our JSON
-                                    val digitalOption = GetDigitalCredentialOption(requestJson)
+                                    val digitalOption = GetDigitalCredentialOption(requestData.requestJson)
 
                                     // STEP 4: Create credential request
                                     val credRequest = GetCredentialRequest(listOf(digitalOption))

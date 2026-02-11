@@ -70,6 +70,13 @@ dependencies {
     // Navigation
     implementation(libs.androidx.navigation.compose)
 
+    // CBOR encoding (same as multipaz)
+    implementation(libs.cbor)
+
+    // Crypto support (BouncyCastle)
+    implementation(libs.bouncycastle.bcprov)
+    implementation(libs.bouncycastle.bcpkix)
+
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
